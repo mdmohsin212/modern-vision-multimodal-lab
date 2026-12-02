@@ -259,3 +259,83 @@ class StopStream(StoppingCriteria):
         )
 
 
+@app.post("/predict/stream")
+async def predict_stream(
+    request: Request,
+    image: Annotated[UploadFile, File()],
+    prompt: Annotated[str, Form(min_length=1, max_length=800)],
+    mode: Annotated[Literal["vqa"], Form()] = "vqa",
+    max_new_tokens: Annotated[int, Form(ge=1, le=MAX_OUTPUT)] = 64,
+    deadline_s: Annotated[float, Form(ge=0.001, le=60)] = 30
+):
+    form = await request.form()
+    files = [k for k, v in form.multi_items()
+             if isinstance(v, StarletteUploadFile)]
+    if files != ["image"] or not prompt.strip():
+        raise HTTPException(422, "Send one image and a nonempty VQA prompt.")
+
+    picture = await run_in_threadpool(decode_upload, image)
+    state = request.app.state
+    loop, events = asyncio.get_running_loop(), asyncio.Queue()
+    cancel = Event()
+    stop = StopStream(cancel, deadline_s)
+
+    def post(kind, **data):
+        loop.call_soon_threadsafe(events.put_nowait, {"type": kind, **data})
+
+    class Words(TextIteratorStreamer):
+        def on_finalized_text(self, text, stream_end=False):
+            if text:
+                post("text", text=text)
+
+    def worker():
+        try:
+            words = Words(state.processor.tokenizer, skip_prompt=True, skip_special_tokens=True)
+            _, usage = generate_one(
+                state, picture, prompt.strip(), mode, max_new_tokens,
+                streamer=words, stopping_criteria=StoppingCriteriaList([stop]),
+            )
+            if stop.reason == "timeout":
+                post("error", code=504, detail="Generation timed out.")
+            elif not cancel.is_set():
+                post("done", usage=usage)
+        except HTTPException as exc:
+            post("error", code=exc.status_code, detail=exc.detail)
+        except Exception:
+            logging.exception("Stream generation failed")
+            post("error", code=500, detail="Generation failed.")
+        finally:
+            picture.close()
+
+    Thread(target=worker, daemon=True).start()
+    try:
+        while True:
+            if await request.is_disconnected():
+                raise HTTPException(499, "Client disconnected.")
+            try:
+                first = await asyncio.wait_for(events.get(), timeout=0.1)
+                break
+            except asyncio.TimeoutError:
+                continue
+        if first["type"] == "error":
+            raise HTTPException(first["code"], first["detail"])
+    except BaseException:
+        cancel.set()
+        raise
+
+    async def lines():
+        event = first
+        while True:
+            yield json.dumps(event, ensure_ascii=False) + "\n"
+            if event["type"] != "text":
+                return
+            event = await events.get()
+
+    class Response(StreamingResponse):
+        async def __call__(self, scope, receive, send):
+            try:
+                await super().__call__(scope, receive, send)
+            finally:
+                cancel.set()
+
+    return Response(lines(), media_type="application/x-ndjson")
