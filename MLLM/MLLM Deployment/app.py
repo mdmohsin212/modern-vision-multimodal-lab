@@ -1,10 +1,14 @@
 import os
 import re
 import json
+import asyncio
+import json
+import logging
+import time
 from contextlib import asynccontextmanager, nullcontext
 from io import BytesIO
 from pathlib import Path
-from threading import Lock
+from threading import Lock, Event, Thread
 from typing import Annotated, Literal
 
 import torch
@@ -14,7 +18,9 @@ from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile as StarletteUploadFile
-from transformers import AutoProcessor, BitsAndBytesConfig, GenerationConfig, Qwen3VLForConditionalGeneration
+
+from fastapi.responses import StreamingResponse
+from transformers import AutoProcessor, BitsAndBytesConfig, GenerationConfig, Qwen3VLForConditionalGeneration, TextIteratorStreamer, StoppingCriteria, StoppingCriteriaList
 
 ROOT = Path(os.getenv("MLLM_ROOT", "/content/drive/MyDrive/MLLM"))
 PILOT = ROOT / "section_d/outputs/sft_pilot_v1"
@@ -128,7 +134,7 @@ def parse_receipt(answer):
 
 
 @torch.inference_mode()
-def generate_one(state, image, prompt, mode, max_new_tokens):
+def generate_one(state, image, prompt, mode, max_new_tokens, **generation_extras):
     if not state.gpu_slot.acquire(blocking=False):
         raise HTTPException(503, "GPU is busy. Retry shortly.")
 
@@ -175,7 +181,10 @@ def generate_one(state, image, prompt, mode, max_new_tokens):
         adapter_context = model.disable_adapter() if mode == "vqa" else nullcontext()
         with adapter_context:
             output = model.generate(
-                **batch, generation_config=config, use_model_defaults=False,
+                **batch,
+                generation_config=config,
+                use_model_defaults=False,
+                **generation_extras
             )
             ids = output[0, input_tokens:].tolist()
 
@@ -228,3 +237,25 @@ async def predict(
         raise HTTPException(422, "Receipt mode uses the preset extraction prompt.")
 
     return await run_in_threadpool(handle_request, request.app.state, image, prompt, mode, max_new_tokens)
+
+
+class StopStream(StoppingCriteria):
+    def __init__(self, cancel, seconds):
+        self.cancel = cancel
+        self.deadline = time.monotonic() + seconds
+        self.reason = None
+
+    def __call__(self, input_ids, scores, **kwargs):
+        if self.cancel.is_set():
+            self.reason = "disconnect"
+        elif time.monotonic() >= self.deadline:
+            self.reason = "timeout"
+
+        if self.reason:
+            print("stream_stop:", self.reason, flush=True)
+
+        return torch.full(
+            (input_ids.shape[0],), bool(self.reason), dtype=torch.bool, device=input_ids.device
+        )
+
+
