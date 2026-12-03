@@ -254,9 +254,7 @@ class StopStream(StoppingCriteria):
         if self.reason:
             print("stream_stop:", self.reason, flush=True)
 
-        return torch.full(
-            (input_ids.shape[0],), bool(self.reason), dtype=torch.bool, device=input_ids.device
-        )
+        return torch.full((input_ids.shape[0],), bool(self.reason), dtype=torch.bool, device=input_ids.device)
 
 
 @app.post("/predict/stream")
@@ -293,8 +291,9 @@ async def predict_stream(
             words = Words(state.processor.tokenizer, skip_prompt=True, skip_special_tokens=True)
             _, usage = generate_one(
                 state, picture, prompt.strip(), mode, max_new_tokens,
-                streamer=words, stopping_criteria=StoppingCriteriaList([stop]),
+                streamer=words, stopping_criteria=StoppingCriteriaList([stop])
             )
+            
             if stop.reason == "timeout":
                 post("error", code=504, detail="Generation timed out.")
             elif not cancel.is_set():
