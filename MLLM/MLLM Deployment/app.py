@@ -20,7 +20,10 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from fastapi.responses import StreamingResponse
-from transformers import AutoProcessor, BitsAndBytesConfig, GenerationConfig, Qwen3VLForConditionalGeneration, TextIteratorStreamer, StoppingCriteria, StoppingCriteriaList
+from transformers import (
+    AutoProcessor, BitsAndBytesConfig, GenerationConfig, Qwen3VLForConditionalGeneration, 
+    TextIteratorStreamer, StoppingCriteria, StoppingCriteriaList
+)
 
 ROOT = Path(os.getenv("MLLM_ROOT", "/content/drive/MyDrive/MLLM"))
 PILOT = ROOT / "section_d/outputs/sft_pilot_v1"
