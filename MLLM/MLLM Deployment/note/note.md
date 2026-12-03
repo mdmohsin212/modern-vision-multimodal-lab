@@ -1,5 +1,4 @@
 # Section F · MLLM Deployment
-
 এই section-এর প্রশ্ন: **একটি ছবি দিলে কি service সঠিক উত্তর দেয়, ব্যবহারকারী কতক্ষণ অপেক্ষা করেন, আর একই GPU-তে দ্বিতীয় request এলে কী হয়?** একই ফুলের ছবি দিয়ে notebook, FastAPI, streaming আর vLLM—চার জায়গায় উত্তর নেওয়ায় প্রতিটি নতুন স্তর কী বদলেছে বোঝা গেছে।
 
 **কাজের অবস্থা:** Day 1–5-এর inference, validation, streaming, cancellation ও vLLM ফল পাওয়া গেছে। Day 6-এর Dockerfile, mount, tests ও benchmark-এর পদ্ধতি দেওয়া হয়েছে; GPU container থেকে prediction বা final benchmark-এর ফল এখনও রিপোর্ট করা হয়নি। নিচে কোনো notebook-এর সংখ্যাকে Docker-এর ফল হিসেবে দেখানো হয়নি।
